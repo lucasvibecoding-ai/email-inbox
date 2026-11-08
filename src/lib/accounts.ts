@@ -137,10 +137,11 @@ export function getAccounts(): Account[] {
       resendApiKey: process.env.RESEND_API_KEY_INKDOGCLASS!,
     },
     {
+      // Since 2026-11-08 fantasylandscapeclass.com sells Funny Cats in Acrylics (Fantasy/Magical tests failed); id kept so old mail stays filed here.
       id: 'fantasylandscapeclass',
       email: 'hello@fantasylandscapeclass.com',
       senderName: 'Mayumi',
-      displayName: 'Mayumi - Fantasy Landscape',
+      displayName: 'Mayumi - Funny Cats',
       domain: 'fantasylandscapeclass.com',
       resendApiKey: process.env.RESEND_API_KEY_FANTASYLANDSCAPECLASS!,
     },
