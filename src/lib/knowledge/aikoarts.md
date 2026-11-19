@@ -15,10 +15,10 @@
 - **No automatic refunds.** See section 5.
 - Includes **every published course** on Aiko Arts, with their bonuses and downloadables, plus **every new course the day it is released**. (Don't quote a number of courses or hours; it changes as courses are added.)
 - **Not included:** the paid add-on packs ($17 each). Those are bought separately.
-- The site compares it with buying every course one by one at $47 each.
+- The site compares it with buying every course one by one at $49.99 each.
 
 ## 3. Buying a single course inside aikoarts.com
-- People who own a course can also buy any other course on its own for **$47** (€47 in the EU), one time, theirs forever. Access opens right away in their account.
+- People who own a course can also buy any other course on its own for **$49.99** (€49.99 in the EU), one time, theirs forever. Access opens right away in their account.
 - Single courses (and add-ons) bought with a one time payment fall under the **90 day money back guarantee** in the Terms (section 6). Still escalate every refund request; don't process or promise it yourself.
 - The invoice for a single course is linked at the bottom of the purchase email ("Your invoice: view or download it here"). It is **not** on the account page ("My account"), which only covers the membership.
 
