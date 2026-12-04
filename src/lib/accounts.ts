@@ -137,12 +137,17 @@ export function getAccounts(): Account[] {
       resendApiKey: process.env.RESEND_API_KEY_INKDOGCLASS!,
     },
     {
-      // Since 2026-11-08 fantasylandscapeclass.com sells Funny Cats in Acrylics (Fantasy/Magical tests failed); id kept so old mail stays filed here.
+      // Funny Cats in Acrylics. Sold on fantasylandscapeclass.com 2026-11-08..11-17 (that web domain now shows Whimsical
+      // Scenes); since 2026-12-04 its own domain funnycatsclass.com, added to the same Fantasy Landscape Resend account
+      // (same key + inbound webhook). New mail goes out from hello@funnycatsclass.com; the old address stays as an alias
+      // so the first buyers' threads keep arriving here and get answered from the address they wrote to.
+      // id kept so old mail stays filed here.
       id: 'fantasylandscapeclass',
-      email: 'hello@fantasylandscapeclass.com',
+      email: 'hello@funnycatsclass.com',
       senderName: 'Mayumi',
       displayName: 'Mayumi - Funny Cats',
-      domain: 'fantasylandscapeclass.com',
+      domain: 'funnycatsclass.com',
+      aliasDomains: ['fantasylandscapeclass.com'],
       resendApiKey: process.env.RESEND_API_KEY_FANTASYLANDSCAPECLASS!,
     },
     {

@@ -116,7 +116,8 @@ export function ackEligibility(
     return { send: false, reason: 'automated subject (bounce or out of office)' };
   }
   // Never reply to ourselves: two of our own inboxes would ping-pong forever.
-  if (getAccounts().some((a) => a.email.toLowerCase() === from)) {
+  // Alias addresses count too (e.g. hello@fantasylandscapeclass.com next to hello@funnycatsclass.com).
+  if (getAccounts().some((a) => accountAddresses(a).includes(from))) {
     return { send: false, reason: 'sender is one of our own accounts' };
   }
 
