@@ -121,6 +121,17 @@ export function getAccounts(): Account[] {
       resendApiKey: process.env.RESEND_API_KEY_BIBLEDOODLINGCLASS!,
     },
     {
+      // Santa Video Wish (santavideowish.com), 2026-12-06: the domain sits in the Bible Doodling Resend account, so it
+      // shares that account's key and its inbound webhook (WEBHOOK_SECRET_BIBLEDOODLINGCLASS); its own inbox, replies
+      // from hello@santavideowish.com.
+      id: 'santavideowish',
+      email: 'hello@santavideowish.com',
+      senderName: 'Santa Video Wish',
+      displayName: 'Santa Video Wish',
+      domain: 'santavideowish.com',
+      resendApiKey: process.env.RESEND_API_KEY_BIBLEDOODLINGCLASS!,
+    },
+    {
       id: 'whimsicalscenesclass',
       email: 'hello@whimsicalscenesclass.com',
       senderName: 'Aiko Mori',
