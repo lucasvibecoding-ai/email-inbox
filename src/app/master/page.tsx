@@ -151,6 +151,30 @@ function escapeHtml(s: string): string {
     .replace(/>/g, '&gt;');
 }
 
+/** Plain-text part for an HTML reply: links keep their address ("Sign in: https://..."),
+ *  so the text version and the thread view (which shows text only) still carry them. */
+function htmlToText(html: string): string {
+  return html
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<a\b[^>]*?href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, label: string) => {
+      const l = label.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+      return l && l !== href ? `${l}: ${href}` : href;
+    })
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|tr|li|table|h[1-6])>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export default function MasterView() {
   const [tab, setTab] = useState<keyof Counts>('needs_you');
   const [counts, setCounts] = useState<Counts>({ needs_you: 0, replied: 0, no_reply: 0, spam: 0, all: 0 });
@@ -161,6 +185,9 @@ export default function MasterView() {
   const [threadLoading, setThreadLoading] = useState(false);
   const expandedIdRef = useRef<string | null>(null);
   const [draft, setDraft] = useState('');
+  // HTML mode: the draft is pasted HTML (a button, links) and is sent as-is.
+  // Back to plain text whenever another email is opened.
+  const [htmlMode, setHtmlMode] = useState(false);
   // Files for the open reply. Uploaded on pick (straight to storage), cleared
   // whenever a different email is opened so they can never follow the wrong one.
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
@@ -249,6 +276,7 @@ export default function MasterView() {
     expandedIdRef.current = e.id;
     setExpandedId(e.id);
     setDraft(e.ai_draft || '');
+    setHtmlMode(false);
     setAttachments([]);
     setAttachError(null);
     setThread([]);
@@ -281,14 +309,17 @@ export default function MasterView() {
       const refs = e.references ? [...e.references] : [];
       if (e.message_id) refs.push(e.message_id);
       const subject = e.subject?.startsWith('Re:') ? e.subject : `Re: ${e.subject || ''}`;
-      const html = `<div style="font-family: sans-serif; white-space: pre-wrap;">${escapeHtml(draft).replace(/\n/g, '<br>')}</div>`;
+      const html = htmlMode
+        ? draft
+        : `<div style="font-family: sans-serif; white-space: pre-wrap;">${escapeHtml(draft).replace(/\n/g, '<br>')}</div>`;
+      const text = htmlMode ? htmlToText(draft) : draft;
       const res = await fetch('/api/emails', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           to: e.from_address,
           subject,
-          text: draft,
+          text,
           html,
           inReplyTo: e.message_id || undefined,
           references: refs.length ? refs : undefined,
@@ -626,12 +657,44 @@ export default function MasterView() {
                           </div>
                         ) : (
                           <>
+                            <div className="flex justify-end mb-1.5">
+                              <div className="inline-flex rounded-md bg-[var(--hover)] p-0.5 text-[11px]">
+                                {([false, true] as const).map((isHtml) => (
+                                  <button
+                                    key={String(isHtml)}
+                                    type="button"
+                                    onClick={() => setHtmlMode(isHtml)}
+                                    className={`px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                                      htmlMode === isHtml
+                                        ? 'bg-white text-[var(--foreground)] font-semibold shadow-[var(--card-shadow)]'
+                                        : 'text-[var(--muted)] hover:text-[var(--foreground)]'
+                                    }`}
+                                  >
+                                    {isHtml ? 'HTML' : 'Plain text'}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
                             <textarea
                               value={draft}
                               onChange={(ev) => setDraft(ev.target.value)}
-                              placeholder="No draft — write a reply…"
-                              className="flex-1 min-h-[180px] text-[13px] leading-relaxed border border-[var(--border)] rounded-lg p-3 outline-none focus:border-[var(--mine)] focus:ring-2 focus:ring-[var(--mine-border)] resize-none whitespace-pre-wrap transition-shadow"
+                              placeholder={htmlMode ? 'Paste the HTML here…' : 'No draft — write a reply…'}
+                              className={`flex-1 min-h-[180px] leading-relaxed border border-[var(--border)] rounded-lg p-3 outline-none focus:border-[var(--mine)] focus:ring-2 focus:ring-[var(--mine-border)] resize-none whitespace-pre-wrap transition-shadow ${
+                                htmlMode ? 'font-mono text-[12px]' : 'text-[13px]'
+                              }`}
                             />
+                            {htmlMode && draft.trim() && (
+                              <div className="mt-2">
+                                <div className="text-[11px] text-[var(--muted)] mb-1">Preview (what they will see)</div>
+                                {/* sandbox="" : no scripts, no navigation; the preview only shows the layout */}
+                                <iframe
+                                  title="Reply preview"
+                                  sandbox=""
+                                  srcDoc={draft}
+                                  className="w-full h-[280px] rounded-lg border border-[var(--border)] bg-white"
+                                />
+                              </div>
+                            )}
                             {(attachments.length > 0 || uploading > 0 || attachError) && (
                               <div className="flex flex-wrap items-center gap-2 mt-2">
                                 {attachments.map((a) => (
