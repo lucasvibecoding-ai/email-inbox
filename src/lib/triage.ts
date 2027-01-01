@@ -2,7 +2,6 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { accountAddresses, type Account } from './accounts';
 import type { Email } from './types';
-import { getVoiceGuide, getPlatformFacts, getBrief } from './knowledge';
 import { getAutoSend, getAutoAck } from './settings';
 import { sendReply } from './send';
 import { notifyNeedsYou } from './notify';
@@ -91,19 +90,14 @@ const TRIAGE_TOOL_SCHEMA: Anthropic.Tool['input_schema'] = {
     confidence: {
       type: 'number',
       description:
-        'From 0.0 to 1.0: how confident you are that draft_reply is correct and safe to send as-is.',
+        'From 0.0 to 1.0: how confident you are in the category and the needs_human decision.',
     },
     reason: {
       type: 'string',
       description: 'One short sentence explaining the category and the needs_human decision.',
     },
-    draft_reply: {
-      type: 'string',
-      description:
-        "The reply to the customer, written in the support persona's voice per the VOICE GUIDE. Use an empty string for spam.",
-    },
   },
-  required: ['category', 'needs_human', 'confidence', 'reason', 'draft_reply'],
+  required: ['category', 'needs_human', 'confidence', 'reason'],
 };
 
 function stripQuote(text: string | null): string {
@@ -298,119 +292,27 @@ export function isContentFree(body: string | null, fromName?: string | null): bo
   return unknown.every((w) => capitalised.has(w));
 }
 
-/**
- * Who the draft is written as. Taken from the account rather than hardcoded:
- * most sites are Aiko Mori, but not all of them are.
- */
-interface Persona {
-  full: string;
-  first: string;
-}
-
-function getPersona(account: Account): Persona {
-  // Some senderNames carry a course suffix ("Aiko Mori - Sumie") because that
-  // is what shows in the From line. The persona is only the person part, so
-  // drop anything after a dash separator; without this those accounts read as
-  // a different person and their voice guide gets rewritten.
-  const full = account.senderName.split(/\s+[-–—]\s+/)[0].trim();
-  return { full, first: full.split(/\s+/)[0] || full };
-}
-
-const DEFAULT_PERSONA = 'Aiko Mori';
-
-/**
- * The shared voice guide is written about Aiko Mori by name, including the
- * required sign-off and the verbatim snippets. For any other persona those
- * names would leak into the draft, so swap them out. Accounts that really are
- * Aiko get the guide back untouched, so their prompts are byte-for-byte what
- * they were before personas existed.
- */
-function personalizeVoiceGuide(guide: string, persona: Persona): string {
-  if (persona.full === DEFAULT_PERSONA) return guide;
-  const [defaultFirst] = DEFAULT_PERSONA.split(' ');
-  // "Aiko Arts" is the platform's brand name, not the persona, so it must
-  // survive the swap. Park it before substituting and put it back after.
-  const BRAND = 'Aiko Arts';
-  const BRAND_TOKEN = '\uE000BRAND\uE001'; // private-use chars, cannot occur in the guide
-  return guide
-    .split(BRAND)
-    .join(BRAND_TOKEN)
-    .replace(new RegExp(DEFAULT_PERSONA, 'g'), persona.full)
-    // Bare first name, but not when it is part of a longer word.
-    .replace(new RegExp(`\\b${defaultFirst}\\b`, 'g'), persona.first)
-    .split(BRAND_TOKEN)
-    .join(BRAND);
-}
-
-function systemPrompt(
-  account: Account,
-  examples: StyleExample[],
-  thread: ThreadMessage[],
-): string {
-  const persona = getPersona(account);
-  const brief = getBrief(account.id);
-  const briefBlock = brief
-    ? brief
-    : 'No course brief is available for this address. Escalate everything to a human (needs_human = true) and do not attempt a substantive answer.';
+// Triage only. Replies are written by the owner (the AI drafts were switched
+// off on 2027-01-01 at the owner's request), so the prompt carries no course
+// brief, voice guide or past replies: it only has to sort the email.
+function systemPrompt(account: Account, thread: ThreadMessage[]): string {
   const lines = [
-    `You are the customer-support assistant for the online course "${account.displayName}". You reply to emails sent to ${accountAddresses(account).join(' or ')}, writing AS the course's support persona, ${persona.full}. You are ${persona.full} and no one else: never sign, name, or refer to yourself as any other person, whatever names appear in the guides below. For each incoming email you do two things: (1) triage it into a category, and (2) draft a reply. You MUST call the record_triage tool with your result.`,
+    `You sort incoming customer emails for the online course "${account.displayName}" (sent to ${accountAddresses(account).join(' or ')}). You do NOT write a reply: the owner writes every reply. For each email, pick a category and decide whether the owner needs to handle it. You MUST call the record_triage tool with your result.`,
     '',
-    '## Grounding and safety (critical)',
-    '- acknowledgement: if the email only thanks you, confirms something, or says the customer is excited or looking forward to starting, and it asks NOTHING and reports NO problem, set category = acknowledgement, needs_human = false and draft_reply = "". The owner does not want a pleasantry sitting in their queue. The moment the email also asks a question, reports a problem, disputes something, or requests anything, it is NOT an acknowledgement: classify it normally and let it reach the owner.',
-    '- Use ONLY facts in the COURSE BRIEF, PLATFORM FACTS, and VOICE GUIDE below. Never invent prices, dates, policies, URLs, order details, or account specifics.',
-    '- If you are not confident, or the email needs an action you cannot take (issuing a refund, granting or fixing access, changing an order or the purchase email), set needs_human = true.',
-    '- refund, payment_issue, and complaint ALWAYS get needs_human = true. You may state a policy warmly, but never promise, process, or confirm a refund, and never confirm an account or access change.',
-    '- If a customer asks whether a discount, sale, countdown, or number of spots is still available or expiring, set needs_human = true. You may state the current price if the brief gives it, but never make claims about timers, deadlines, or remaining availability.',
-    '- Never state anything a brief marks NEEDS INPUT or flags as inconsistent. Escalate instead.',
-    '',
-    '## The draft reply (fixed format)',
-    '- REQUIRED opening. Begin every reply with these two lines, using the sender first name from the From line:',
-    '    Hi [First name],',
-    '    thanks for the email.',
-    '  If no sender name is available, use "Hi there," as the first line. This opening is fixed and overrides any greeting in the VOICE GUIDE.',
-    '- REQUIRED closing. End every reply with exactly these two lines:',
-    '    Best regards,',
-    `    ${persona.first}`,
-    '  This sign-off is fixed and overrides any sign-off in the VOICE GUIDE.',
-    '- Between the opening and the closing, answer in the persona voice (see VOICE GUIDE): warm, first person, short paragraphs.',
-    '- Never use a dash or hyphen of any kind (the characters —, –, or -) as punctuation or in ordinary wording. Write compound terms as separate words instead (for example: step by step, self paced, one time, sign in). Keep the hyphen ONLY in: literal strings you must quote exactly (the login URL, an email address, an exact subject line) and proper names whose standard spelling includes a hyphen (for example sumi-e).',
-    '- For safe categories (access_help, presale_question), write a complete, helpful answer grounded in the brief.',
-    '- For refund, payment_issue, complaint, and any needs_human case: write a warm holding reply that acknowledges the customer and reassures them you are looking into it and will follow up. Do NOT commit to any outcome, amount, timeline, or fact not in the brief.',
-    '- For spam, set draft_reply to an empty string.',
-    '',
-    '## COURSE BRIEF',
-    briefBlock,
-    '',
-    '## PLATFORM FACTS',
-    getPlatformFacts(),
-    '',
-    '## VOICE GUIDE',
-    personalizeVoiceGuide(getVoiceGuide(), persona),
+    '## Rules',
+    '- acknowledgement: if the email only thanks you, confirms something, or says the customer is excited or looking forward to starting, and it asks NOTHING and reports NO problem, set category = acknowledgement and needs_human = false. The moment the email also asks a question, reports a problem, disputes something, or requests anything, it is NOT an acknowledgement: classify it normally and let it reach the owner.',
+    '- needs_human = true whenever the email asks something, reports a problem, or needs an action, a decision, or money, or when you are not confident.',
+    '- refund, payment_issue, and complaint ALWAYS get needs_human = true.',
   ];
-
-  if (examples.length) {
-    lines.push(
-      '',
-      '## HOW THE OWNER HANDLES EMAILS (real past email + reply pairs, most relevant first)',
-      'Each pair below is a real customer email and the reply the account owner actually sent, chosen because it resembles the email you are answering now. Learn BOTH how the owner writes AND how they handle this kind of situation, and draft in the same way. Still ALWAYS keep the required opening, the required closing, and the no-dash rule from above.',
-    );
-    examples.forEach((ex, i) => {
-      lines.push(
-        `--- Example ${i + 1}${ex.subject ? ` (re: ${ex.subject})` : ''} ---`,
-        ex.customer ? `Customer wrote:\n${ex.customer}` : 'Customer wrote: (original not on file)',
-        `The owner replied:\n${ex.reply}`,
-      );
-    });
-  }
 
   if (thread.length) {
     lines.push(
       '',
       '## THIS CONVERSATION SO FAR (earlier messages in this same thread)',
-      'You and the customer have already exchanged messages in this thread. Write your draft as a continuation: do not repeat what the owner already said, do not contradict it, and address the customer\'s latest message specifically.',
+      'Use these only to understand the latest email, for example whether it is a follow-up question or just a thank-you.',
     );
     thread.forEach((m) => {
-      lines.push(`--- ${m.role === 'owner' ? `Owner (${persona.first})` : 'Customer'} ---`, m.text);
+      lines.push(`--- ${m.role === 'owner' ? 'Owner' : 'Customer'} ---`, m.text);
     });
   }
 
@@ -431,7 +333,7 @@ function normalize(input: unknown): TriageResult {
     needs_human: o.needs_human !== false,
     confidence,
     reason: typeof o.reason === 'string' ? o.reason : '',
-    draft_reply: sanitizeDashes(typeof o.draft_reply === 'string' ? o.draft_reply : ''),
+    draft_reply: '', // drafts are off: the owner writes every reply
   };
 }
 
@@ -441,7 +343,6 @@ export async function triageEmail(params: {
   fromAddress: string;
   subject: string | null;
   textBody: string | null;
-  styleExamples?: StyleExample[];
   threadContext?: ThreadMessage[];
 }): Promise<TriageResult> {
   const from = params.fromName
@@ -452,13 +353,13 @@ export async function triageEmail(params: {
 
   const resp = await anthropic().messages.create({
     model: MODEL,
-    max_tokens: 1500,
-    system: systemPrompt(params.account, params.styleExamples || [], params.threadContext || []),
+    max_tokens: 1000,
+    system: systemPrompt(params.account, params.threadContext || []),
     messages: [{ role: 'user', content: userMessage }],
     tools: [
       {
         name: 'record_triage',
-        description: 'Record the triage classification and the drafted reply for this email.',
+        description: 'Record the triage classification for this email.',
         input_schema: TRIAGE_TOOL_SCHEMA,
       },
     ],
@@ -481,6 +382,7 @@ export function computeStatus(r: TriageResult, autoSendEnabled: boolean): AiStat
   if (r.category === 'receipt' && !r.needs_human) return 'no_reply_needed';
   const autoSafe =
     autoSendEnabled &&
+    r.draft_reply.trim().length > 0 &&
     !r.needs_human &&
     r.confidence >= CONFIDENCE_THRESHOLD &&
     AUTO_SEND_CATEGORIES.includes(r.category) &&
@@ -490,18 +392,6 @@ export function computeStatus(r: TriageResult, autoSendEnabled: boolean): AiStat
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-// Hard guarantee of the "never use a dash or hyphen" rule on generated drafts.
-// em/en dashes become a comma; compound hyphens become a space, token by token,
-// while URLs, email addresses, and the proper noun sumi-e keep their hyphen.
-function sanitizeDashes(text: string): string {
-  const t = text.replace(/\s*[—–]\s*/g, ', ');
-  return t.replace(/\S+/g, (tok) =>
-    /^https?:\/\//i.test(tok) || tok.includes('@') || /sumi-e/i.test(tok)
-      ? tok
-      : tok.replace(/-/g, ' '),
-  );
 }
 
 /** All emails in the same thread as `email`, oldest first. */
@@ -762,32 +652,12 @@ export async function runTriageForEmail(
       .filter((m) => m.text.length > 0)
       .slice(-6);
 
-    // Semantic-ish memory: pull the most relevant past pairs from the full
-    // history, then fill with recent replies so there is always some style.
-    const relevant = await getRelevantExamples(
-      supabase,
-      `${email.subject || ''} ${plainBody(email)}`,
-    );
-    const styleExamples: StyleExample[] = [...relevant];
-    if (styleExamples.length < 3) {
-      const recent = await getStyleExamples(supabase);
-      const seen = new Set(styleExamples.map((e) => e.reply));
-      for (const r of recent) {
-        if (styleExamples.length >= 6) break;
-        if (!seen.has(r.reply)) {
-          styleExamples.push(r);
-          seen.add(r.reply);
-        }
-      }
-    }
-
     const result = await triageEmail({
       account,
       fromName: email.from_name,
       fromAddress: email.from_address,
       subject: email.subject,
       textBody: plainBody(email),
-      styleExamples,
       threadContext,
     });
     const autoSendEnabled = await getAutoSend(supabase);
